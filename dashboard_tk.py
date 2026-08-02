@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Media Downloader — Tkinter Dashboard (no external GUI dependencies)
+Media Downloader: Tkinter Dashboard (no external GUI dependencies)
 ----------------------------------------------------------------------
-A desktop GUI built entirely on Python's built-in tkinter/ttk — no
+A desktop GUI built entirely on Python's built-in tkinter/ttk: no
 customtkinter required. Only third-party dependency is yt-dlp.
 
 Run with:

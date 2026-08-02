@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Media Downloader — CustomTkinter Dashboard
+Media Downloader: CustomTkinter Dashboard
 --------------------------------------------
 A desktop GUI (built on customtkinter, which sits on top of Tkinter) for
 downloading video/audio via yt-dlp, with format/quality selection, an
@@ -34,7 +34,7 @@ except ImportError:
 
 
 # ==========================================================================
-# CORE DOWNLOAD LOGIC (framework-agnostic — no GUI/CLI-specific code here)
+# CORE DOWNLOAD LOGIC (framework-agnostic: no GUI/CLI-specific code here)
 # ==========================================================================
 
 URL_REGEX = re.compile(
@@ -97,7 +97,7 @@ class DownloadWorker(threading.Thread):
     """
     Runs the actual yt-dlp download on a background thread so the GUI never
     freezes. Communicates back to the main thread exclusively through a
-    thread-safe queue — the GUI polls this queue via `after()`.
+    thread-safe queue: the GUI polls this queue via `after()`.
     """
 
     def __init__(self, url: str, mode: str, container: str, quality: str,
@@ -412,7 +412,7 @@ class DownloaderApp(ctk.CTk):
             percent = msg.get("percent", 0.0)
             self.progress_bar.set(min(percent / 100.0, 1.0))
             self.status_label.configure(
-                text=f"Downloading {msg.get('filename', '')} — "
+                text=f"Downloading {msg.get('filename', '')}: "
                      f"{percent:.1f}% at {msg.get('speed', 'N/A')} "
                      f"(ETA {msg.get('eta', 'N/A')})"
             )
@@ -428,11 +428,11 @@ class DownloaderApp(ctk.CTk):
 
             if success:
                 self.progress_bar.set(1.0)
-                self.status_label.configure(text=f"Done — {text}", text_color="#4caf50")
+                self.status_label.configure(text=f"Done: {text}", text_color="#4caf50")
                 self._log(f"✔ {text}")
             else:
                 self.progress_bar.set(0)
-                self.status_label.configure(text=f"Failed — {text}", text_color="#e05252")
+                self.status_label.configure(text=f"Failed: {text}", text_color="#e05252")
                 self._log(f"✖ {text}")
 
 

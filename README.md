@@ -1,1 +1,70 @@
-# Media-Downloader
+# Media Downloader
+
+A simple desktop GUI for downloading video and audio from the web, built on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp). Pick a format and quality, choose an output folder, and watch progress in a live status log.
+
+Two GUI versions are included:
+
+- **`dashboard.py`** / **`media_downloader.py`** - built with [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for a modern look.
+- **`dashboard_tk.py`** - built with Python's built-in `tkinter`/`ttk`, no extra GUI dependency required.
+
+## Features
+
+- Paste a URL and download video or audio-only
+- Format/quality selection
+- Output directory picker
+- Live progress bar and status log
+- Runs downloads in a background thread so the UI never freezes
+
+## Requirements
+
+- Python 3.9+
+- [yt-dlp](https://pypi.org/project/yt-dlp/)
+- [customtkinter](https://pypi.org/project/customtkinter/) (only needed for `dashboard.py` / `media_downloader.py`)
+- `ffmpeg` installed and available on your system PATH (required by yt-dlp for merging/converting formats)
+
+## Installation
+
+```bash
+git clone https://github.com/Hellwriter/media-downloader.git
+cd media-downloader
+pip install yt-dlp customtkinter
+```
+
+## Usage
+
+Run the CustomTkinter version:
+
+```bash
+python dashboard.py
+```
+
+Or the plain-Tkinter version (no extra GUI library needed):
+
+```bash
+python dashboard_tk.py
+```
+
+1. Paste the video/audio URL into the input field.
+2. Choose a format and quality.
+3. Pick an output folder (defaults to `downloads/`).
+4. Click download and watch progress in the status log.
+
+## Project structure
+
+```
+media-downloader/
+├── dashboard.py          # CustomTkinter GUI
+├── dashboard_tk.py       # Tkinter-only GUI (no external GUI deps)
+├── media_downloader.py   # Core download logic + GUI entry point
+├── downloads/            # Default output folder for downloaded files
+└── README.md
+```
+
+## Notes
+
+- Downloaded files are ignored by git (see `.gitignore`) so your local downloads never get committed.
+- Respect copyright and the terms of service of whatever site you're downloading from.
+
+## License
+
+MIT
