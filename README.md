@@ -4,8 +4,9 @@ A simple desktop GUI for downloading video and audio from the web, built on top 
 
 Two GUI versions are included:
 
-- **`dashboard.py`** / **`media_downloader.py`** - built with [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for a modern look.
+- **`dashboard.py`** - built with [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for a modern look.
 - **`dashboard_tk.py`** - built with Python's built-in `tkinter`/`ttk`, no extra GUI dependency required.
+- **`media_downloader.py`** - shared core download module imported by both GUIs.
 
 ## Features
 
@@ -55,7 +56,7 @@ python dashboard_tk.py
 media-downloader/
 ├── dashboard.py          # CustomTkinter GUI
 ├── dashboard_tk.py       # Tkinter-only GUI (no external GUI deps)
-├── media_downloader.py   # Core download logic + GUI entry point
+├── media_downloader.py   # Shared core download logic (yt-dlp + worker)
 ├── downloads/            # Default output folder for downloaded files
 └── README.md
 ```

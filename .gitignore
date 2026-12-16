@@ -19,3 +19,14 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Archives & partial downloads
+*.zip
+*.part
+*.ytdl
+
+# Secrets & browser cookies
+.env
+.env.*
+cookies.txt
+*.cookies

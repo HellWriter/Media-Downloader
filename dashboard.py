@@ -10,11 +10,8 @@ Run with:
     python dashboard.py
 """
 
-import os
 import queue
-import re
 import sys
-import threading
 import tkinter as tk
 import tkinter.filedialog as filedialog
 import tkinter.messagebox as messagebox
@@ -26,173 +23,21 @@ except ImportError:
     print("ERROR: customtkinter is not installed. Run: pip install customtkinter")
     sys.exit(1)
 
-try:
-    import yt_dlp
-except ImportError:
-    print("ERROR: yt-dlp is not installed. Run: pip install yt-dlp")
-    sys.exit(1)
-
-
-# ==========================================================================
-# CORE DOWNLOAD LOGIC (framework-agnostic: no GUI/CLI-specific code here)
-# ==========================================================================
-
-URL_REGEX = re.compile(
-    r'^(https?://)([\w\-]+\.)+[\w\-]+(/[\w\-./?%&=+#]*)?$', re.IGNORECASE
+from media_downloader import (
+    AUDIO_CONTAINERS,
+    AUDIO_QUALITY_MAP,
+    VIDEO_CONTAINERS,
+    VIDEO_QUALITY_MAP,
+    DownloadWorker,
+    is_valid_url,
+    require_yt_dlp,
 )
 
-VIDEO_QUALITY_MAP = {
-    "Best": "bestvideo+bestaudio/best",
-    "1080p": "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
-    "720p": "bestvideo[height<=720]+bestaudio/best[height<=720]",
-    "480p": "bestvideo[height<=480]+bestaudio/best[height<=480]",
-}
-
-AUDIO_QUALITY_MAP = {
-    "320kbps": "320",
-    "256kbps": "256",
-    "192kbps": "192",
-    "128kbps": "128",
-}
-
-VIDEO_CONTAINERS = ["mp4", "mkv"]
-AUDIO_CONTAINERS = ["mp3", "wav"]
-
-
-def is_valid_url(url: str) -> bool:
-    return bool(URL_REGEX.match(url.strip()))
-
-
-def build_ydl_opts(mode: str, container: str, quality: str,
-                    output_dir: str, progress_hook) -> dict:
-    out_template = os.path.join(output_dir, "%(title)s.%(ext)s")
-    opts = {
-        "outtmpl": out_template,
-        "progress_hooks": [progress_hook],
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "retries": 5,
-        "fragment_retries": 5,
-        "socket_timeout": 30,
-    }
-    if mode == "video":
-        opts["format"] = VIDEO_QUALITY_MAP.get(quality, VIDEO_QUALITY_MAP["Best"])
-        opts["merge_output_format"] = container
-    else:
-        opts["format"] = "bestaudio/best"
-        opts["postprocessors"] = [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": container,
-            "preferredquality": AUDIO_QUALITY_MAP.get(quality, "320"),
-        }]
-    return opts
-
-
-# ==========================================================================
-# BACKGROUND WORKER THREAD
-# ==========================================================================
-
-class DownloadWorker(threading.Thread):
-    """
-    Runs the actual yt-dlp download on a background thread so the GUI never
-    freezes. Communicates back to the main thread exclusively through a
-    thread-safe queue: the GUI polls this queue via `after()`.
-    """
-
-    def __init__(self, url: str, mode: str, container: str, quality: str,
-                 output_dir: str, msg_queue: "queue.Queue"):
-        super().__init__(daemon=True)
-        self.url = url
-        self.mode = mode
-        self.container = container
-        self.quality = quality
-        self.output_dir = output_dir
-        self.queue = msg_queue
-        self._cancelled = threading.Event()
-
-    def cancel(self):
-        self._cancelled.set()
-
-    def _hook(self, d: dict):
-        if self._cancelled.is_set():
-            raise yt_dlp.utils.DownloadError("Cancelled by user")
-
-        status = d.get("status")
-        if status == "downloading":
-            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            downloaded = d.get("downloaded_bytes", 0)
-            percent = (downloaded / total * 100) if total else 0.0
-            self.queue.put({
-                "type": "progress",
-                "percent": percent,
-                "speed": d.get("_speed_str", "N/A").strip(),
-                "eta": d.get("_eta_str", "N/A").strip(),
-                "filename": os.path.basename(d.get("filename", "")),
-            })
-        elif status == "finished":
-            self.queue.put({"type": "status", "msg": "Converting / finalizing..."})
-
-    def run(self):
-        # 1. Validate
-        if not is_valid_url(self.url):
-            self.queue.put({"type": "done", "success": False,
-                             "msg": "Invalid URL format."})
-            return
-
-        out_path = Path(self.output_dir).expanduser().resolve()
-        try:
-            out_path.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            self.queue.put({"type": "done", "success": False,
-                             "msg": f"Cannot create output folder: {e}"})
-            return
-
-        # 2. Probe URL first so we fail fast with a clean message
-        self.queue.put({"type": "status", "msg": "Resolving URL..."})
-        try:
-            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True,
-                                    "skip_download": True}) as ydl:
-                info = ydl.extract_info(self.url, download=False)
-                title = info.get("title", "media") if info else "media"
-        except yt_dlp.utils.DownloadError as e:
-            self.queue.put({"type": "done", "success": False,
-                             "msg": f"Could not resolve URL: {e}"})
-            return
-        except Exception as e:
-            self.queue.put({"type": "done", "success": False,
-                             "msg": f"Unexpected error: {e}"})
-            return
-
-        self.queue.put({"type": "status", "msg": f"Found: {title}"})
-
-        # 3. Download
-        try:
-            opts = build_ydl_opts(self.mode, self.container, self.quality,
-                                   str(out_path), self._hook)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([self.url])
-        except yt_dlp.utils.DownloadError as e:
-            msg = str(e)
-            if "Cancelled by user" in msg:
-                self.queue.put({"type": "done", "success": False, "msg": "Cancelled."})
-            elif "Private video" in msg or "sign in" in msg.lower():
-                self.queue.put({"type": "done", "success": False,
-                                 "msg": "Content is private or restricted."})
-            elif "Unsupported URL" in msg:
-                self.queue.put({"type": "done", "success": False,
-                                 "msg": "This URL/site is not supported."})
-            else:
-                self.queue.put({"type": "done", "success": False,
-                                 "msg": f"Download failed: {msg}"})
-            return
-        except Exception as e:
-            self.queue.put({"type": "done", "success": False,
-                             "msg": f"Unexpected error: {e}"})
-            return
-
-        self.queue.put({"type": "done", "success": True,
-                         "msg": f"Saved to {out_path}"})
+try:
+    require_yt_dlp()
+except ImportError as exc:
+    print(f"ERROR: {exc}")
+    sys.exit(1)
 
 
 # ==========================================================================
