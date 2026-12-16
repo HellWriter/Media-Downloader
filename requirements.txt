@@ -1,0 +1,3 @@
+yt-dlp>=2025.1.0
+# Only required for dashboard.py (not needed for dashboard_tk.py):
+customtkinter>=5.2.0

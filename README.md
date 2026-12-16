@@ -26,9 +26,15 @@ Two GUI versions are included:
 ## Installation
 
 ```bash
-git clone https://github.com/Hellwriter/media-downloader.git
-cd media-downloader
-pip install yt-dlp customtkinter
+git clone https://github.com/HellWriter/Media-Downloader.git
+cd Media-Downloader
+pip install -r requirements.txt
+```
+
+Or if you only want the plain-Tkinter version (`dashboard_tk.py`), you only need:
+
+```bash
+pip install yt-dlp
 ```
 
 ## Usage
@@ -57,9 +63,28 @@ media-downloader/
 ├── dashboard.py          # CustomTkinter GUI
 ├── dashboard_tk.py       # Tkinter-only GUI (no external GUI deps)
 ├── media_downloader.py   # Shared core download logic (yt-dlp + worker)
+├── requirements.txt      # Python package dependencies
+├── LICENSE               # MIT License
+├── tests/
+│   └── test_media_downloader.py  # Offline unit tests (unittest)
 ├── downloads/            # Default output folder for downloaded files
 └── README.md
 ```
+
+## Testing
+
+Run the unit test suite (requires only Python's standard library):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Security & Privacy
+
+- **Strict URL & SSRF validation:** Only public `http://` and `https://` URLs are accepted; embedded credentials (`user:pass@`), control characters, `localhost`, `.local`/`.localhost`, loopback, private, and link-local IP ranges are blocked before invoking `yt-dlp`.
+- **Log privacy redaction:** Embedded credentials and sensitive query parameters (such as `token`, `sig`, `auth`, `api_key`, `password`, and `session`) are redacted in the UI activity log.
+- **Safe subprocess & filename handling:** TLS certificate verification remains enabled (`nocheckcertificate: False`), ANSI escape sequences are stripped from progress/error output, and filenames are sanitized for Windows with bounded title length.
+- **No telemetry or browser cookie harvesting:** The app does not collect analytics, store credentials, or read browser cookies. Local downloads, `.part`/`.ytdl` temp files, `.env` files, and `cookies.txt` are excluded by `.gitignore`.
 
 ## Notes
 
