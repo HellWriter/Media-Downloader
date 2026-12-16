@@ -12,6 +12,10 @@ env/
 downloads/*
 !downloads/.gitkeep
 
+# Unused / trash files
+sampah/*
+!sampah/.gitkeep
+
 # OS files
 .DS_Store
 Thumbs.db
@@ -30,3 +34,8 @@ Thumbs.db
 .env.*
 cookies.txt
 *.cookies
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec

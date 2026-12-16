@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import queue
+import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import media_downloader as md
+from src import media_downloader as md
 
 
 class FakeDownloadError(Exception):
@@ -131,18 +132,117 @@ class TestSanitizeAndAnsi(unittest.TestCase):
         self.assertEqual(md.strip_ansi(colored), "12.3MiB/s ETA 00:05")
 
 
+class TestNormalizeUrl(unittest.TestCase):
+    def test_normalizes_social_media_hosts_and_strips_tracking_params(self):
+        cases = [
+            (
+                "https://instagr.am/reel/Cx123/?igsh=abc&utm_source=ig",
+                "https://www.instagram.com/reel/Cx123/",
+            ),
+            (
+                "https://m.instagram.com/p/Cx123/?igshid=xyz",
+                "https://www.instagram.com/p/Cx123/",
+            ),
+            (
+                "https://m.facebook.com/watch/?v=12345&fbclid=IwAR0&mibextid=abc",
+                "https://www.facebook.com/watch/?v=12345",
+            ),
+            (
+                "https://web.facebook.com/reel/987654/?rdid=xyz&share_url=foo",
+                "https://www.facebook.com/reel/987654/",
+            ),
+            (
+                "https://fb.watch/abc123XYZ/",
+                "https://fb.watch/abc123XYZ/",
+            ),
+            (
+                "https://mobile.x.com/user/status/12345?s=20&t=abc&utm_medium=share",
+                "https://x.com/user/status/12345",
+            ),
+            (
+                "https://vxtwitter.com/user/status/12345?s=20",
+                "https://x.com/user/status/12345",
+            ),
+            (
+                "https://fxtwitter.com/user/status/12345",
+                "https://x.com/user/status/12345",
+            ),
+            (
+                "https://fixupx.com/user/status/12345?ref_src=twsrc",
+                "https://x.com/user/status/12345",
+            ),
+            (
+                "https://tiktok.com/@creator/video/712345?_t=1&_r=2&is_from_webapp=1",
+                "https://www.tiktok.com/@creator/video/712345",
+            ),
+            (
+                "https://m.tiktok.com/v/712345.html?_t=99",
+                "https://www.tiktok.com/@_/video/712345",
+            ),
+            (
+                "https://vm.tiktok.com/ZM12345/",
+                "https://vm.tiktok.com/ZM12345/",
+            ),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(md.normalize_url(raw), expected)
+
+    def test_leaves_youtube_and_other_hosts_untouched(self):
+        yt_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"
+        self.assertEqual(md.normalize_url(f"  <{yt_url}>  "), yt_url)
+
+
 class TestBuildYdlOpts(unittest.TestCase):
     def test_video_mode_options(self):
         hook = lambda d: None
         opts = md.build_ydl_opts("video", "mkv", "1080p", "/tmp/out", hook)
         self.assertEqual(opts["outtmpl"], os.path.join("/tmp/out", "%(title).150s.%(ext)s"))
         self.assertEqual(opts["format"], md.VIDEO_QUALITY_MAP["1080p"])
+        self.assertTrue(opts["format"].endswith("/best"))
         self.assertEqual(opts["merge_output_format"], "mkv")
+        self.assertNotIn("format_sort", opts)
         self.assertTrue(opts["noplaylist"])
         self.assertTrue(opts["no_color"])
         self.assertTrue(opts["windowsfilenames"])
         self.assertFalse(opts["nocheckcertificate"])
+        self.assertEqual(opts["extractor_retries"], 3)
+        self.assertTrue(opts["geo_bypass"])
+        self.assertEqual(opts["concurrent_fragment_downloads"], 4)
+        self.assertEqual(opts["http_headers"], {"Accept-Language": "en-US,en;q=0.9"})
         self.assertEqual(opts["progress_hooks"], [hook])
+        self.assertNotIn("cookiesfrombrowser", opts)
+        self.assertNotIn("cookiefile", opts)
+
+    def test_video_mp4_sets_format_sort_and_fallbacks(self):
+        for q in ("1080p", "720p", "480p"):
+            self.assertTrue(md.VIDEO_QUALITY_MAP[q].endswith("/best"))
+        opts = md.build_ydl_opts("video", "mp4", "720p", "/tmp/out", lambda d: None)
+        self.assertEqual(opts["format_sort"], ["res", "ext:mp4:m4a"])
+
+    def test_cookie_options_browser_and_file(self):
+        browser_opts = md.build_ydl_opts(
+            "video", "mp4", "Best", "/tmp/out", lambda d: None, cookies_from_browser="Firefox"
+        )
+        self.assertEqual(browser_opts["cookiesfrombrowser"], ("firefox",))
+        self.assertNotIn("cookiefile", browser_opts)
+
+        file_opts = md.build_ydl_opts(
+            "video",
+            "mp4",
+            "Best",
+            "/tmp/out",
+            lambda d: None,
+            cookies_from_browser="chrome",
+            cookie_file="/tmp/cookies.txt",
+        )
+        self.assertEqual(file_opts["cookiefile"], "/tmp/cookies.txt")
+        self.assertNotIn("cookiesfrombrowser", file_opts)
+
+        invalid_browser = md.build_ydl_opts(
+            "video", "mp4", "Best", "/tmp/out", lambda d: None, cookies_from_browser="unknown"
+        )
+        self.assertNotIn("cookiesfrombrowser", invalid_browser)
 
     def test_video_quality_fallback_to_best(self):
         opts = md.build_ydl_opts("video", "mp4", "Unknown", "/tmp/out", lambda d: None)
@@ -296,9 +396,13 @@ class TestDownloadWorker(unittest.TestCase):
     def test_download_error_mappings_and_ansi_stripping(self):
         cases = [
             ("Cancelled by user", "Cancelled."),
-            ("Private video. Sign in if you've been granted access", "Content is private or restricted."),
+            (
+                "Private video. Sign in if you've been granted access",
+                "Content is private, age-restricted, or requires login. "
+                "Select a browser under Cookies (or load a cookies.txt file) and try again.",
+            ),
             ("Unsupported URL: https://example.com/bad", "This URL/site is not supported."),
-            ("\x1b[31mHTTP Error 403: Forbidden\x1b[0m", "Download failed: HTTP Error 403: Forbidden"),
+            ("\x1b[31mHTTP Error 500: Server Error\x1b[0m", "Download failed: HTTP Error 500: Server Error"),
         ]
         for err_text, expected_msg in cases:
             with self.subTest(err_text=err_text):
@@ -320,6 +424,133 @@ class TestDownloadWorker(unittest.TestCase):
                     msgs[-1],
                     {"type": "done", "success": False, "msg": expected_msg},
                 )
+
+    def test_missing_cookie_file_fails_cleanly(self):
+        q = queue.Queue()
+        fake_yt, calls = make_fake_yt_dlp()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing = os.path.join(tmpdir, "does_not_exist.txt")
+            worker = md.DownloadWorker(
+                "https://www.instagram.com/reel/Cx123/",
+                "video",
+                "mp4",
+                "Best",
+                tmpdir,
+                q,
+                cookie_file=missing,
+            )
+            with mock.patch.object(md, "yt_dlp", fake_yt), mock.patch.object(
+                md, "check_ffmpeg_available", return_value=True
+            ):
+                worker.run()
+        msgs = drain_queue(q)
+        self.assertEqual(calls, [])
+        self.assertFalse(msgs[-1]["success"])
+        self.assertIn("Cookies file not found", msgs[-1]["msg"])
+
+    def test_worker_normalizes_social_url_and_passes_cookie_file(self):
+        q = queue.Queue()
+        fake_yt, calls = make_fake_yt_dlp()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cookie_path = Path(tmpdir) / "cookies.txt"
+            cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            worker = md.DownloadWorker(
+                "https://vxtwitter.com/user/status/123?s=20&t=abc",
+                "video",
+                "mp4",
+                "720p",
+                tmpdir,
+                q,
+                cookie_file=str(cookie_path),
+            )
+            with mock.patch.object(md, "yt_dlp", fake_yt), mock.patch.object(
+                md, "check_ffmpeg_available", return_value=True
+            ):
+                worker.run()
+        msgs = drain_queue(q)
+        self.assertTrue(msgs[-1]["success"])
+        self.assertEqual(calls[0]["urls"], ["https://x.com/user/status/123"])
+        self.assertEqual(calls[0]["init_opts"]["cookiefile"], str(cookie_path.resolve()))
+
+
+class TestClassifyDownloadError(unittest.TestCase):
+    def test_social_media_error_classifications(self):
+        no_cookie_login = md.classify_download_error(
+            "Instagram sent an empty media response. Check if this post is accessible",
+            has_cookies=False,
+        )
+        self.assertIn("Select a browser under Cookies", no_cookie_login)
+
+        with_cookie_login = md.classify_download_error(
+            "HTTP Error 403: Forbidden",
+            has_cookies=True,
+        )
+        self.assertIn("even with cookies", with_cookie_login)
+
+        cookie_lock = md.classify_download_error(
+            "Could not copy Chrome cookie database. Permission denied",
+            has_cookies=True,
+        )
+        self.assertIn("Close the browser", cookie_lock)
+
+        dpapi_err = md.classify_download_error(
+            "Failed to decrypt cookie with DPAPI",
+            has_cookies=True,
+        )
+        self.assertIn("cookies.txt", dpapi_err)
+
+        no_video = md.classify_download_error("There is no video in this tweet")
+        self.assertIn("image-only post", no_video)
+
+        fmt_err = md.classify_download_error("ERROR: Requested format is not available")
+        self.assertIn("Try selecting 'Best' quality", fmt_err)
+
+
+class TestPortableHelpers(unittest.TestCase):
+    def test_get_app_base_dir_source_and_frozen(self):
+        expected_root = Path(md.__file__).resolve().parent.parent
+        with mock.patch.object(sys, "frozen", False, create=True):
+            self.assertEqual(md.get_app_base_dir(), expected_root)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_exe = Path(tmpdir) / "MediaDownloader.exe"
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(
+                sys, "executable", str(fake_exe)
+            ):
+                self.assertEqual(md.get_app_base_dir(), Path(tmpdir).resolve())
+
+    def test_find_ffmpeg_prefers_portable_directory_and_sets_ydl_opt(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_dir = Path(tmpdir)
+            portable_ffmpeg = app_dir / "ffmpeg.exe"
+            portable_ffmpeg.write_bytes(b"")
+
+            with mock.patch.object(md, "get_app_base_dir", return_value=app_dir), mock.patch.object(
+                sys, "_MEIPASS", None, create=True
+            ), mock.patch("shutil.which", return_value=r"C:\Windows\System32\ffmpeg.exe"):
+                found = md.find_ffmpeg()
+                self.assertEqual(found, str(portable_ffmpeg.resolve()))
+                self.assertTrue(md.check_ffmpeg_available())
+
+                opts = md.build_ydl_opts("video", "mp4", "Best", str(app_dir), lambda d: None)
+                self.assertEqual(opts["ffmpeg_location"], str(app_dir.resolve()))
+
+    def test_find_ffmpeg_falls_back_to_path_and_none(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_dir = Path(tmpdir)
+            with mock.patch.object(md, "get_app_base_dir", return_value=app_dir), mock.patch.object(
+                sys, "_MEIPASS", None, create=True
+            ):
+                with mock.patch("shutil.which", return_value=r"C:\ffmpeg\bin\ffmpeg.exe"):
+                    self.assertEqual(md.find_ffmpeg(), r"C:\ffmpeg\bin\ffmpeg.exe")
+                    opts = md.build_ydl_opts("video", "mp4", "Best", str(app_dir), lambda d: None)
+                    self.assertEqual(opts["ffmpeg_location"], r"C:\ffmpeg\bin")
+
+                with mock.patch("shutil.which", return_value=None):
+                    self.assertIsNone(md.find_ffmpeg())
+                    self.assertFalse(md.check_ffmpeg_available())
+                    opts = md.build_ydl_opts("video", "mp4", "Best", str(app_dir), lambda d: None)
+                    self.assertNotIn("ffmpeg_location", opts)
 
 
 if __name__ == "__main__":
