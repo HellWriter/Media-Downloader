@@ -9,6 +9,8 @@ Run with:
     python dashboard_tk.py
 """
 
+from __future__ import annotations
+
 import queue
 import sys
 import tkinter as tk
@@ -21,8 +23,10 @@ from media_downloader import (
     VIDEO_CONTAINERS,
     VIDEO_QUALITY_MAP,
     DownloadWorker,
+    check_ffmpeg_available,
     is_valid_url,
     require_yt_dlp,
+    sanitize_url_for_log,
 )
 
 try:
@@ -62,6 +66,10 @@ class DownloaderApp(tk.Tk):
 
         self._setup_style()
         self._build_layout()
+        if not check_ffmpeg_available():
+            self._log(
+                "[WARN] FFmpeg not detected on PATH. Merging/converting media requires FFmpeg."
+            )
         self._poll_queue()
 
     # ---------------------------------------------------------------- UI --
@@ -141,12 +149,22 @@ class DownloaderApp(tk.Tk):
         self.mode_var = tk.StringVar(value="video")
         mode_radio_frame = ttk.Frame(mode_col, style="Panel.TFrame")
         mode_radio_frame.pack(anchor="w", pady=(4, 0))
-        ttk.Radiobutton(mode_radio_frame, text="Video", value="video",
-                         variable=self.mode_var, command=self._on_mode_change
-                         ).pack(side="left", padx=(0, 10))
-        ttk.Radiobutton(mode_radio_frame, text="Audio", value="audio",
-                         variable=self.mode_var, command=self._on_mode_change
-                         ).pack(side="left")
+        self.video_radio = ttk.Radiobutton(
+            mode_radio_frame,
+            text="Video",
+            value="video",
+            variable=self.mode_var,
+            command=self._on_mode_change,
+        )
+        self.video_radio.pack(side="left", padx=(0, 10))
+        self.audio_radio = ttk.Radiobutton(
+            mode_radio_frame,
+            text="Audio",
+            value="audio",
+            variable=self.mode_var,
+            command=self._on_mode_change,
+        )
+        self.audio_radio.pack(side="left")
 
         # Container / format
         fmt_col = ttk.Frame(options_frame, style="Panel.TFrame")
@@ -154,7 +172,11 @@ class DownloaderApp(tk.Tk):
         ttk.Label(fmt_col, text="Format").pack(anchor="w")
         self.container_var = tk.StringVar(value="mp4")
         self.container_menu = ttk.OptionMenu(
-            fmt_col, self.container_var, VIDEO_CONTAINERS[0], *VIDEO_CONTAINERS
+            fmt_col,
+            self.container_var,
+            VIDEO_CONTAINERS[0],
+            *VIDEO_CONTAINERS,
+            command=self._on_container_change,
         )
         self.container_menu.pack(fill="x", pady=(4, 0))
 
@@ -179,9 +201,13 @@ class DownloaderApp(tk.Tk):
         self.output_var = tk.StringVar(value=str(Path("./downloads").resolve()))
         self.output_entry = ttk.Entry(out_row, textvariable=self.output_var)
         self.output_entry.pack(side="left", fill="x", expand=True, padx=(0, 8), ipady=4)
-        browse_btn = ttk.Button(out_row, text="Browse...", style="Secondary.TButton",
-                                 command=self._browse_output_dir)
-        browse_btn.pack(side="right")
+        self.browse_btn = ttk.Button(
+            out_row,
+            text="Browse...",
+            style="Secondary.TButton",
+            command=self._browse_output_dir,
+        )
+        self.browse_btn.pack(side="right")
 
         # --- Download / Cancel buttons ---
         self.download_btn = ttk.Button(
@@ -230,7 +256,10 @@ class DownloaderApp(tk.Tk):
 
         if mode == "video":
             for c in VIDEO_CONTAINERS:
-                menu.add_command(label=c, command=lambda v=c: self.container_var.set(v))
+                menu.add_command(
+                    label=c,
+                    command=lambda v=c: self._select_container(v),
+                )
             self.container_var.set(VIDEO_CONTAINERS[0])
 
             qmenu = self.quality_menu["menu"]
@@ -240,7 +269,10 @@ class DownloaderApp(tk.Tk):
             self.quality_var.set("Best")
         else:
             for c in AUDIO_CONTAINERS:
-                menu.add_command(label=c, command=lambda v=c: self.container_var.set(v))
+                menu.add_command(
+                    label=c,
+                    command=lambda v=c: self._select_container(v),
+                )
             self.container_var.set(AUDIO_CONTAINERS[0])
 
             qmenu = self.quality_menu["menu"]
@@ -248,6 +280,20 @@ class DownloaderApp(tk.Tk):
             for q in AUDIO_QUALITY_MAP.keys():
                 qmenu.add_command(label=q, command=lambda v=q: self.quality_var.set(v))
             self.quality_var.set("320kbps")
+        self._update_quality_state()
+
+    def _select_container(self, value: str):
+        self.container_var.set(value)
+        self._update_quality_state()
+
+    def _on_container_change(self, _selected: str | None = None):
+        self._update_quality_state()
+
+    def _update_quality_state(self):
+        if self.mode_var.get() == "audio" and self.container_var.get() == "wav":
+            self.quality_menu.configure(state="disabled")
+        else:
+            self.quality_menu.configure(state="normal")
 
     def _browse_output_dir(self):
         chosen = filedialog.askdirectory(initialdir=self.output_var.get() or ".")
@@ -261,12 +307,22 @@ class DownloaderApp(tk.Tk):
         self.log_box.configure(state="disabled")
 
     def _set_running_state(self, running: bool):
+        state = "disabled" if running else "normal"
         self.download_btn.configure(
-            state="disabled" if running else "normal",
+            state=state,
             text="Downloading..." if running else "Download"
         )
         self.cancel_btn.configure(state="normal" if running else "disabled")
-        self.url_entry.configure(state="disabled" if running else "normal")
+        self.url_entry.configure(state=state)
+        self.video_radio.configure(state=state)
+        self.audio_radio.configure(state=state)
+        self.container_menu.configure(state=state)
+        self.output_entry.configure(state=state)
+        self.browse_btn.configure(state=state)
+        if running:
+            self.quality_menu.configure(state="disabled")
+        else:
+            self._update_quality_state()
 
     # --------------------------------------------------------- controller --
 
@@ -283,7 +339,7 @@ class DownloaderApp(tk.Tk):
 
         self.progress_var.set(0)
         self.status_label.configure(text="Starting...", foreground=SUBTEXT)
-        self._log(f"-> Starting download: {url}")
+        self._log(f"-> Starting download: {sanitize_url_for_log(url)}")
         self._set_running_state(True)
 
         self.worker = DownloadWorker(

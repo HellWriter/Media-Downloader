@@ -10,6 +10,8 @@ Run with:
     python dashboard.py
 """
 
+from __future__ import annotations
+
 import queue
 import sys
 import tkinter as tk
@@ -29,8 +31,10 @@ from media_downloader import (
     VIDEO_CONTAINERS,
     VIDEO_QUALITY_MAP,
     DownloadWorker,
+    check_ffmpeg_available,
     is_valid_url,
     require_yt_dlp,
+    sanitize_url_for_log,
 )
 
 try:
@@ -60,6 +64,10 @@ class DownloaderApp(ctk.CTk):
         self.msg_queue: queue.Queue = queue.Queue()
 
         self._build_layout()
+        if not check_ffmpeg_available():
+            self._log(
+                "⚠ FFmpeg not detected on PATH. Merging/converting media requires FFmpeg."
+            )
         self._poll_queue()
 
     # ---------------------------------------------------------------- UI --
@@ -111,7 +119,10 @@ class DownloaderApp(ctk.CTk):
         ctk.CTkLabel(fmt_col, text="Format").pack(anchor="w")
         self.container_var = ctk.StringVar(value="mp4")
         self.container_menu = ctk.CTkOptionMenu(
-            fmt_col, values=VIDEO_CONTAINERS, variable=self.container_var
+            fmt_col,
+            values=VIDEO_CONTAINERS,
+            variable=self.container_var,
+            command=self._on_container_change,
         )
         self.container_menu.pack(fill="x", pady=(4, 0))
 
@@ -136,10 +147,10 @@ class DownloaderApp(ctk.CTk):
         self.output_entry = ctk.CTkEntry(out_row)
         self.output_entry.insert(0, str(Path("./downloads").resolve()))
         self.output_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        browse_btn = ctk.CTkButton(
+        self.browse_btn = ctk.CTkButton(
             out_row, text="Browse...", width=90, command=self._browse_output_dir
         )
-        browse_btn.pack(side="right")
+        self.browse_btn.pack(side="right")
 
         # --- Download button -------------------------------------------
         self.download_btn = ctk.CTkButton(
@@ -183,6 +194,16 @@ class DownloaderApp(ctk.CTk):
             self.container_var.set(AUDIO_CONTAINERS[0])
             self.quality_menu.configure(values=list(AUDIO_QUALITY_MAP.keys()))
             self.quality_var.set("320kbps")
+        self._update_quality_state()
+
+    def _on_container_change(self, _selected_container: str | None = None):
+        self._update_quality_state()
+
+    def _update_quality_state(self):
+        if self.mode_var.get() == "audio" and self.container_var.get() == "wav":
+            self.quality_menu.configure(state="disabled")
+        else:
+            self.quality_menu.configure(state="normal")
 
     def _browse_output_dir(self):
         chosen = filedialog.askdirectory(initialdir=self.output_entry.get() or ".")
@@ -205,7 +226,12 @@ class DownloaderApp(ctk.CTk):
         self.url_entry.configure(state="disabled" if running else "normal")
         self.mode_menu.configure(state="disabled" if running else "normal")
         self.container_menu.configure(state="disabled" if running else "normal")
-        self.quality_menu.configure(state="disabled" if running else "normal")
+        self.output_entry.configure(state="disabled" if running else "normal")
+        self.browse_btn.configure(state="disabled" if running else "normal")
+        if running:
+            self.quality_menu.configure(state="disabled")
+        else:
+            self._update_quality_state()
 
     # --------------------------------------------------------- controller --
 
@@ -221,8 +247,8 @@ class DownloaderApp(ctk.CTk):
             return
 
         self.progress_bar.set(0)
-        self.status_label.configure(text="Starting...")
-        self._log(f"→ Starting download: {url}")
+        self.status_label.configure(text="Starting...", text_color="gray70")
+        self._log(f"→ Starting download: {sanitize_url_for_log(url)}")
         self._set_running_state(True)
 
         self.worker = DownloadWorker(
@@ -238,7 +264,7 @@ class DownloaderApp(ctk.CTk):
     def _cancel_download(self):
         if self.worker and self.worker.is_alive():
             self.worker.cancel()
-            self.status_label.configure(text="Cancelling...")
+            self.status_label.configure(text="Cancelling...", text_color="gray70")
             self._log("→ Cancel requested...")
 
     def _poll_queue(self):
@@ -259,11 +285,12 @@ class DownloaderApp(ctk.CTk):
             self.status_label.configure(
                 text=f"Downloading {msg.get('filename', '')}: "
                      f"{percent:.1f}% at {msg.get('speed', 'N/A')} "
-                     f"(ETA {msg.get('eta', 'N/A')})"
+                     f"(ETA {msg.get('eta', 'N/A')})",
+                text_color="gray70",
             )
 
         elif mtype == "status":
-            self.status_label.configure(text=msg.get("msg", ""))
+            self.status_label.configure(text=msg.get("msg", ""), text_color="gray70")
             self._log(f"  {msg.get('msg', '')}")
 
         elif mtype == "done":
